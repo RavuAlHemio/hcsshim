@@ -4,10 +4,18 @@ package wclayer
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"syscall"
+	"time"
 
 	"github.com/Microsoft/hcsshim/internal/hcserror"
 	"github.com/Microsoft/hcsshim/internal/oc"
 	"go.opencensus.io/trace"
+)
+
+const (
+	errnoERROR_SHARING_VIOLATION = 32
 )
 
 // ActivateLayer will find the layer with the given id and mount it's filesystem.
@@ -21,7 +29,30 @@ func ActivateLayer(ctx context.Context, path string) (err error) {
 	defer func() { oc.SetSpanStatus(span, err) }()
 	span.AddAttributes(trace.StringAttribute("path", path))
 
-	err = activateLayer(&stdDriverInfo, path)
+	sleepSecs := 1
+	for sleepSecs <= 30 {
+		fmt.Fprintf(os.Stderr, "calling activateLayer\n")
+		err = activateLayer(&stdDriverInfo, path)
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "activateLayer succeeded\n")
+			break
+		}
+		if errnoErr, ok := err.(syscall.Errno); ok {
+			errnoInt := uintptr(errnoErr)
+			fmt.Fprintf(os.Stderr, "it's an errno error and our errno is %d\n", errnoInt)
+			if errnoInt == errnoERROR_SHARING_VIOLATION {
+				fmt.Fprintf(os.Stderr, "it's a sharing violation; sleeping %d this time\n", sleepSecs)
+				time.Sleep(time.Duration(sleepSecs * 1000000000))
+				sleepSecs = sleepSecs * 2
+				continue
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "it's not an errno error\n")
+		}
+
+		break
+	}
+
 	if err != nil {
 		return hcserror.New(err, title, "")
 	}
